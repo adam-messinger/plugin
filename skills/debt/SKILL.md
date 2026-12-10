@@ -23,17 +23,18 @@ If the user asks "what am I paying every month," that's `burnrate`. If they ask 
 
 ## What we can see, what we have to ask
 
-Cashflow sees transactions and account balances when Plaid is connected. It does not see the stated APR on every account, and the user's debts may not all be connected. Plan for the gaps:
+Cashflow stores structured debt records in `investments { "liabilities": {} }` (mortgages, HELOCs, loans, cards, SBLOCs with stated APRs, minimums, and escrow, reconciled against fresher connected `credit_card` / `loan` balances) AND sees raw transactions and account balances when Plaid is connected. If a debt is only connected in Plaid (or only visible from bank payments) and has not yet been recorded in the debt sub-ledger, use these fallbacks and ask the user to fill the gaps:
 
 | Signal | Source | What if missing |
 |---|---|---|
-| Balance | Plaid balance on `credit_card` / `loan` accounts | Ask the user. Hard to infer from payments alone for cards (revolving) or amortizing loans without the term. |
-| Minimum payment | Recurring outflow series to the lender. Common misses: same-institution internal transfers (the CC and the checking are at the same bank), discretionary chunk payments, sub-monthly cadences (BNPL/EWA). | Ask the user. Plaid `liabilities.min_payment_amount` is a second source if the data layer exposes it. |
-| Monthly interest | Description match on `INTEREST CHARGE` / `FINANCE CHARGE` / `PURCHASE INTEREST` first; `Interest Charges` category second. In practice the category is often empty even when the descriptions are present. | Use 0 for inference, but say so — could mean a 0% promo, paid-in-full, or simply no statements posted yet on a freshly connected card. |
-| APR | Plaid liabilities (when exposed) → stated APR. Else inferred: `most_recent_month_interest × 12 / current_balance`. The 12-month-average version of this formula understates true APR when the user paid in full some months. | Ask the user. Confidence is low when fewer than 9 of the trailing 12 months had charges. |
-| Whether a debt exists at all | Recurring outflow that looks like a payment to a lender (e.g., "STUDENT LN PMT", "SYNCHRONY BANK") even with no connected account | Ask the user — they may have a loan we can't see |
+| Structured terms & payoff math | `investments { "liabilities": { "extra_monthly" } }` — registered principal (live-reconciled against connected `credit_card` / `loan` balances), stated `apr_bps`, `min_payment`, `escrow`, linked account/asset, plus exact-cent baseline, snowball, and avalanche timelines | Discover unlinked `credit_card` / `loan` accounts via `query { "include": ["accounts"] }` and payment series via `query { "recurring": true }`. |
+| Balance | Debt sub-ledger (`principal`), else Plaid balance on `credit_card` / `loan` accounts | Ask the user. Hard to infer from payments alone for cards (revolving) or amortizing loans without the term. |
+| Minimum payment | Debt sub-ledger (`min_payment`), else recurring outflow series to the lender. Common misses: same-institution internal transfers (the CC and the checking are at the same bank), discretionary chunk payments, sub-monthly cadences (BNPL/EWA). | Ask the user. Plaid `liabilities.min_payment_amount` is a second source if exposed. |
+| Monthly interest | Debt sub-ledger (`est_annual_interest / 12`), else description match on `INTEREST CHARGE` / `FINANCE CHARGE` / `PURCHASE INTEREST` first; `Interest Charges` category second. | Use 0 for inference, but say so — could mean a 0% promo, paid-in-full, or simply no statements posted yet on a freshly connected card. |
+| APR | Debt sub-ledger (`apr_bps`), else Plaid liabilities when exposed, else inferred: `most_recent_month_interest × 12 / current_balance`. | Ask the user. Confidence is low when fewer than 9 of the trailing 12 months had charges. |
+| Whether a debt exists at all | Debt sub-ledger, connected `credit_card` / `loan` accounts, or recurring outflow that looks like a payment to a lender (e.g., `"STUDENT LN PMT"`, `"SYNCHRONY BANK"`) | Ask the user — they may have a loan we can't see. |
 
-Treat this as a conversation. Inventory what the data shows first, confirm and fill gaps with the user, then simulate. A wrong APR on a focus debt makes the avalanche plan wrong; better to ask.
+Treat this as a conversation. Check the registered debt sub-ledger and connected accounts first, confirm and fill gaps with the user, persist newly confirmed terms when the user asks or agrees, then simulate. A wrong APR on a focus debt makes the avalanche plan wrong; better to ask.
 
 ## Arguments
 
@@ -43,7 +44,7 @@ Treat this as a conversation. Inventory what the data shows first, confirm and f
 - "snowball vs avalanche" — go straight to the comparison once the inventory is built
 - "when will I be debt free" — emphasize the debt-free date at the user's current pace
 - "how much is my debt costing me" — emphasize total annual interest as the headline; still build the inventory because they'll usually ask "what now"
-- "what if I throw $X" — re-simulate at a new throw amount; reuse the prior inventory
+- "what if I throw $X" — re-simulate via `investments { "liabilities": { "extra_monthly": X } }` (or reuse the prior inventory for unrecorded gaps)
 - (empty) — start with the inventory and ask what they want to do with it
 
 ## Workflow
@@ -52,12 +53,13 @@ Treat this as a conversation. Inventory what the data shows first, confirm and f
 
 Issue these in one tool-use turn:
 
-- `query { "include": ["accounts"] }` — find `credit_card` and `loan` accounts and their balances
-- `query { "recurring": true }` — recurring outflows; many will be debt payments
-- `query { "by": ["party"], "type": "expense", "period": "trailing_12m", "search": "INTEREST CHARGE" }` — interest hits per lender. **Description search is the primary path here.** The `Interest Charges` category is often empty in production data even when interest is being paid.
-- `query { "period": "trailing_12m", "type": "pnl", "include": ["ratios"] }` — surplus signal for Step 5. Use `trailing_12m` (not `trailing_3m`, which often collapses to a partial current month). `type: "pnl"` excludes transfers and investment flows so the income figure isn't polluted by Schwab/Fidelity transfers for users with brokerage activity.
+- `investments { "liabilities": {} }` — structured debt schedule (`liabilities`), live-reconciled principals, stated APRs, minimums, annual interest, and exact-cent baseline/snowball/avalanche simulations (`by_ccy`). Pass `{ "liabilities": { "extra_monthly": X } }` whenever simulating extra monthly paydown.
+- `query { "include": ["accounts"] }` — catch any `credit_card` and `loan` accounts not yet registered in `investments { "liabilities": {} }`.
+- `query { "recurring": true }` — catch unlinked debt-shaped recurring outflows (e.g., `"STUDENT LN PMT"` to an external lender) or cards/loans missing a minimum payment.
+- `query { "by": ["party"], "type": "expense", "period": "trailing_12m", "search": "INTEREST CHARGE" }` — interest hits per lender for unregistered cards/loans. **Description search is the primary path here.** The `Interest Charges` category is often empty in production data even when interest is being paid.
+- `query { "period": "trailing_12m", "type": "pnl", "include": ["ratios"] }` — surplus signal for Step 5. Use `trailing_12m` (not `trailing_3m`, which often collapses to a partial current month). `type: "pnl"` excludes transfers and investment flows so the income figure isn't polluted by brokerage transfers.
 
-If the description-search returns nothing, also try `"FINANCE CHARGE"` and `"PURCHASE INTEREST"` (some lenders use different wording), then fall back to `query { "by": ["party"], "type": "expense", "period": "trailing_12m", "category": "Interest Charges" }`. If everything's empty, accept that interest isn't measurable for this user and say so in the headline.
+If the description-search returns nothing on unrecorded cards, also try `"FINANCE CHARGE"` and `"PURCHASE INTEREST"`, then fall back to `query { "by": ["party"], "type": "expense", "period": "trailing_12m", "category": "Interest Charges" }`. If everything's empty, accept that interest isn't measurable for this user and say so in the headline.
 
 **Read the `warnings` field on every response.** A `sync_incomplete` warning means the user has accounts still loading historical data — the picture you're computing on is partial. Surface that to the user before quoting numbers ("X is still syncing; these numbers may shift over the next day"), and weight your inventory accordingly: a debt that hasn't shown a payment yet may just not have synced.
 
@@ -65,8 +67,8 @@ If the description-search returns nothing, also try `"FINANCE CHARGE"` and `"PUR
 
 Before computing a plan, scan the data for signals that a payoff simulation isn't the right intervention. When any of these hold, **pivot, don't compute**:
 
-- **No consumer debt.** All `credit_card` accounts at zero or near-zero, no loan accounts, no debt-shaped recurring outflows. Say so plainly: "I don't see consumer debt in your accounts. The plan you're asking about isn't needed." If they have a mortgage and want to discuss accelerating it, note that mortgage paydown depends on investment alternatives the agent doesn't see — that's a different conversation.
-- **Clearable this month.** The debt is small enough that a lump payment is obviously the right move. Trigger when **either** total debt balance ≤ one month of trailing-12m surplus, **or** the balance is a small fraction of liquid (non-CD) savings — roughly 10% or less. Don't simulate a ten-month plan; say "you can clear this with $X from savings, this month" and stop. A multi-month projection on a balance the user could wipe tomorrow is theater.
+- **No consumer debt.** No active consumer liabilities in `investments { "liabilities": {} }`, all `credit_card` accounts at zero or near-zero, no unlinked `loan` balances, and no debt-shaped recurring outflows. Say so plainly: "I don't see consumer debt in your accounts. The plan you're asking about isn't needed." Note any brokerage `already_netted_in_brokerage` SBLOC separately without treating a paid-in-full card or home mortgage as revolving consumer debt; if they want to discuss accelerating a mortgage, note that mortgage paydown depends on investment alternatives the agent doesn't see — that's a different conversation.
+- **Clearable this month.** The debt is small enough that a lump payment is obviously the right move. Trigger when **either** total non-mortgage consumer debt ≤ one month of trailing-12m surplus, **or** the balance is a small fraction of liquid (non-CD) savings — roughly 10% or less. Don't simulate a ten-month plan; say "you can clear this with $X from savings, this month" and stop. A multi-month projection on a balance the user could wipe tomorrow is theater.
 - **Active debt-settlement program.** Recurring escrow outflows to a debt-settlement firm. Match specific signatures, not loose substrings — `CROSSROADS(FDR)`, `FREEDOM DEBT RELIEF`, `NATIONAL DEBT RELIEF`, `ALLEVIATE FINANCIAL`, `PACIFIC DEBT INC`, `FORTH ADVANCE`, etc. Plain "Crossroads" matches a retail chain, and "FDR" appears inside bank reference tokens; require the full program name or the parenthetical `(FDR)` tag. The user has chosen a path; a payoff sim presupposes they haven't, and can actively work against it (settlements often require keeping accounts delinquent). Surface what you see, ask whether they want a sim alongside the program (rare) or just to track the program's progress.
 - **Can't cover minimums.** Sum of debt minimums approaches or exceeds monthly take-home — even with no extra. The fix isn't ordering the payoff; it's stabilizing cash flow first. Surface the gap, name the largest minimums, and stop.
 - **Active EWA / payday churn.** Three or more EWA or payday providers (Earnin, Albert, Brigit, Dave, MoneyLion, etc.) appearing in `flows` over 90d — same heuristic as `enveloping`. The user is rolling the same paycheck multiple ways; sequencing other debts doesn't help until that exits.
@@ -74,23 +76,23 @@ Before computing a plan, scan the data for signals that a payoff simulation isn'
 
 When you pivot, be plain about what you saw and what conversation would help instead. Don't refuse to engage. Don't lecture.
 
-### Step 3: Build the inventory
+### Step 3: Build & persist the inventory
 
-Combine the signals into one row per debt:
+Combine registered records (`investments { "liabilities": {} }`) with any discovered unlinked Plaid/recurring debts into one row per debt:
 
 | Lender | Type | Balance | Min payment | Monthly interest | APR | Source |
 |---|---|---|---|---|---|---|
-| (e.g., Capital One) | credit card | $2,140 | $45 | $52/mo | 28.9% (inferred) | Plaid |
-| (e.g., Discover) | credit card | $4,820 | $98 | $115/mo | 28.6% (inferred) | Plaid |
+| (e.g., Capital One) | credit card | $2,140 | $45 | $52/mo | 28.9% | Debt sub-ledger (`account_live`) |
+| (e.g., Discover) | credit card | $4,820 | $98 | $115/mo | 28.6% (inferred) | Plaid only (unregistered) |
 | (e.g., Sallie Mae) | student loan | unknown | $310 | unknown | unknown | recurring outflow only |
 
-For `Source`, distinguish "Plaid" (connected, balance + interest visible), "recurring only" (we see the payment but not the account), and "user-provided" (filled in by hand).
+For `Source`, distinguish "Debt sub-ledger" (already saved in `investments { "liabilities": {} }`, noting whether `principal_source` is `account_live` or `recorded`), "Plaid" (connected, balance + interest visible, not yet saved in sub-ledger), "recurring only" (we see the payment but not the account), and "user-provided" (filled in by hand).
 
-Show the inventory to the user before simulating. Ask for any unknown balances and APRs that matter — start with the largest debts. A 5-minute conversation here is worth more than a more elaborate report. If the user doesn't know an APR off the top of their head, suggest checking the most recent statement; rough estimates are fine.
+Show the inventory to the user before simulating if material APRs/balances are missing. Ask for any unknown balances and APRs that matter — start with the largest debts. When the user supplies or confirms missing debt details (APR, minimum payment, escrow, maturity date, lender, linked account or home asset), save them back via `investments_write { "items": [{ "liability": { ... } }] }` so future `/debt` runs and the balance sheet stay accurate without asking twice. (On updates, pass `id` + `version`.)
 
-Drop Plaid-connected accounts at zero balance. Don't include them in the report.
+Drop zero-balance credit cards unless the user explicitly tracks them. Keep SBLOC/margin balances marked `already_netted_in_brokerage` visible in the debt cost summary while noting they are already netted in the brokerage balance.
 
-**APR inference**: prefer the most-recent-month interest charge / current balance × 12. The 12-month average understates true APR when the user paid in full some months (no charge) or had a 0% promo period. If fewer than 9 of the trailing 12 months had charges, mark APR confidence as "low" and say so plainly — there's likely a promo period or paid-in-full month skewing the inference.
+**APR inference** (for unregistered cards): prefer the most-recent-month interest charge / current balance × 12. The 12-month average understates true APR when the user paid in full some months (no charge) or had a 0% promo period. If fewer than 9 of the trailing 12 months had charges, mark APR confidence as "low" and say so plainly — there's likely a promo period or paid-in-full month skewing the inference.
 
 **Filter out leases.** Recurring outflows whose raw description contains `LEASE` or `RENT` are leases, not amortizing debt. Drop them from the inventory before simulating. (Toyota / Honda Financial / BMW Financial often appear as "TOYOTA ACH LEASE" — the lender name handles both leases and loans, so the description is the tell.)
 
