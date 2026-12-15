@@ -55,6 +55,7 @@ files_write { "items": [{ "insurance": { "upsert": { "edition": { "policy": "<po
 - **`billing_group`**: a label shared by policies the carrier bills as one charge, so their installments are matched as a sum.
 - **`tag`** on an asset: a short name such as `regent-st` or `blue-subaru`, one per home or car. Charges tagged with it (annotate `tag`, or a rule's `set_tag_name` for a recurring bill) count toward that asset's cost of ownership (`investments { assets: { asset } }`), and `query` takes `filter: { asset }`. Premiums matched to a policy that covers only that asset count without a tag. `health` lists home and car charges that belong to no asset.
 - **`paid_by`**: `escrow`, `payroll`, `employer`, `benefit` or `someone_else` when the household's own accounts don't pay it. A policy paid from escrow or through work has no premium in the charges, and that's expected.
+- **`covers.people`**: for auto and property policies, record the named insureds as printed on the declarations page (shown as **Named insureds** on the Files page, not an inferred driver list).
 - **Each declarations page is its own filed document** of type `policy`. File a new one with `files_write` `add`, never `add.replaces`: a renewal doesn't replace the old term, it follows it.
 - To change a row that exists, send its `id` and `version`. A `conflict` means it changed since you read it: read again. A write that changes nothing answers `unchanged`.
 - **Never put secrets in a field**: no full card or account numbers, logins or SSNs. They're refused.
@@ -63,8 +64,14 @@ What you write shows on the files page (Files, Insurance) right away, with nothi
 
 ### 4. Work from what is on file
 
-- The inventory is drawn from the homes and cars on file, the charges Cashflow sees and the declarations pages filed. Don't ask whether the household has other policies. A charge no policy explains is in `premiums_with_no_policy`: list it as an unmatched payment, with its billing name, amount and dates. A charge in `billed_to_group` was paid to a billing group's carrier but doesn't equal the group's installments: list it under that group, not as a missing policy, and don't split it across the policies yourself.
-- **A charge two policies could pay** (`ambiguous`): ask which policy it pays. The person settles it on the files page by linking the charge. Don't guess one.
+- The inventory is drawn from the homes and cars on file, the charges Cashflow sees and the declarations pages filed. Don't ask whether the household has other policies.
+- **`premiums_with_no_policy`** is grouped by party (`total`, `count`, `last`, nested `amounts` with `transactions`). When a row carries `category`, it was included only because of its insurance category (for example an alarm bill or misclassified vendor) — offer to recategorize non-insurance bills instead of adding a policy. When the billing name matches a direct policy on file (for example prorated or payment-plan charges) and the amounts vary, offer to link those `transactions` to the policy once the person confirms which policy they pay.
+- **`billed_to_group`** holds charges paid to a billing group's carrier that don't equal the group's installments: list them under that group, don't split them across policies yourself, and offer to link their `transactions` if the person settles which policy a charge paid.
+- **Ambiguous charges or shared-carrier refunds** (`ambiguous`), and confirmed payment-plan charges: ask which policy they belong to. Never guess. Once confirmed, link them via MCP (the policy needs its own unshared active declarations page filed):
+  ```json
+  files_write { "items": [{ "insurance": { "link": { "policy": "<policy id>", "transactions": ["<transaction id>"] } } }] }
+  ```
+- **`no_premium_seen`**: when the reason says no installment cadence is on file, ask how the policy is billed (monthly, quarterly, semiannual or annual) and set `installment_cadence` on the edition instead of treating it as unpaid.
 - **Beneficiaries**: only as the household states them, with the date they last checked with the carrier. Never infer them.
 - Anything else a page leaves out: ask in one question, not a survey.
 

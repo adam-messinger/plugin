@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.1 (2026-12-15)
+
+- insurance: link confirmed ambiguous charges, shared-carrier refunds, and payment-plan charges via `files_write` `insurance.link` (replacing the retired files-page linking prompt), read grouped `premiums_with_no_policy` + `category` hints and `transactions`, ask for `installment_cadence` when `no_premium_seen` reports it missing, and note `Named insureds` labeling for `covers.people` on auto and property policies (cashflow #3801, #3968)
+
 ## 0.8.0 (2026-12-15)
 
 - plan: new. Draft, shape, preview, and check the household's annual financial plan (`admin { "entity": "plan", "action": "propose" }` + `upsert { "dry_run": true }` + `query { "plan_status": true }`): handles Jan–Sep current-year selection, 3–11 month partial-history annualization, in-progress Q4 roll-forward protection, 3-number preview with monthly and per-paycheck annual-bill set-asides, savings-rate and base shaping options, dry-run revision diffs (`diff` + `moved_claims`), and pace checks
