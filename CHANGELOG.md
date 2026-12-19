@@ -1,5 +1,64 @@
 # Changelog
 
+## 0.8.1 (2026-12-17)
+
+- plan: remove inline colons from SKILL.md frontmatter description so `ant apply` parses the YAML cleanly
+
+## 0.8.0 (2026-12-17)
+
+- plan: new. Draft, shape, preview, and check the household's annual financial plan (`admin { "entity": "plan", "action": "propose" }` + `upsert { "dry_run": true }` + `query { "plan_status": true }`): handles Jan–Sep current-year selection, 3–11 month partial-history annualization, in-progress Q4 roll-forward protection, 3-number preview with monthly and per-paycheck annual-bill set-asides, savings-rate and base shaping options, dry-run revision diffs (`diff` + `moved_claims`), and pace checks
+- burnrate, drift: add one-line bridges to `/plan` when turning recurring obligations or year-over-year drift into an annual spending plan
+
+## 0.7.5 (2026-12-15)
+
+- recap, setup, drift: the server's `net` is now income − expenses in every report, and the all-accounts figure is `net_cash_flow` (replacing `change_in_cash` and the old cashflow `net`). recap and setup read what's left from `net` and keep `net_cash_flow` apart from the income comparison; drift reads `vs_prior.net.pct` (cashflow #4153)
+
+## 0.7.4 (2026-12-15)
+
+- recap, drift, debt: stop sending `include: ["ratios"]` / `["anomalies"]`, which the server rejects; read the savings rate from `sources_uses.ratios.savings_rate` (always returned by summary) and treat a missing rate as the low-income signal (cashflow #4104)
+
+## 0.7.3 (2026-12-11)
+
+- insurance: give each home and car a `tag`; charges carrying it (and premiums of a policy covering only that asset) make up its cost of ownership, `query` `filter.asset`, and a health check for home and car charges with no asset
+
+## 0.7.2 (2026-12-11)
+
+- insurance: the files page no longer has a confirm step, so the skill no longer tells the person to confirm rows there; phones read back as plain strings
+
+## 0.7.1 (2026-12-10)
+
+- antigravity: add `.antigravity-plugin/` manifest, `mcp_config.json`, and Marketplace README
+- leaks: tighten prose under 24 KB so Antigravity loads the full skill body without truncation
+
+## 0.7.0 (2026-12-09)
+
+- insurance: new. The household's insurance inventory from one `files { insurance: {} }` read: policies with their declarations pages, the homes, cars and people each covers, the charges that pay each one, renewals, premium changes and loose ends. Builds it from declarations pages already filed (`files_write` `asset` and `insurance` upserts, amounts as printed, missing fields marked), asks the one completeness question once, and leaves confirming to the person on the files page. Never advice about coverage, limits, deductibles or carriers
+
+## 0.6.5 (2026-12-05)
+
+- taxes: a scanned or photographed form gets its text with `files_write` update `transcription`, so it can be searched
+
+## 0.6.4 (2026-12-05)
+
+- leaks: a subscription is now any steady charge that isn't an obligation (plus Media, Gym and trial traps); the person moves one in or out with its `subscription` tag instead of recategorizing, and `check_category` is gone
+
+## 0.6.3 (2026-12-04)
+
+- taxes: file a form with `files_write` add (the upload files it) and list a year's documents with `files` find; confirming which document answers an expected form stays on admin link
+- README: lists the new `files` and `files_write` tools (seven tools)
+
+## 0.6.2 (2026-12-04)
+
+- leaks: the subscription review now lists trial traps first (one-time tools and trials that became recurring, in any category), then subscriptions by category name; each item's `first` and `paid` give what it has cost. Surface traps before paid-twice, and count them in the headline
+
+## 0.6.1 (2026-11-25)
+
+- taxes: filing a form needs file access; without it, the person is sent to an assistant that has it, and the rest of the year carries on with what is already filed
+
+## 0.6.0 (2026-11-24)
+
+- taxes: new. One tax year for a preparer from one `{ tax_packet: true, year }` read: forms still outstanding, the recorded 1099 figures per holder, every gap and private exit, tax payments (with January's possible Q4 estimate), and the `next` list worked with the person: filing forms, confirming ones a title cannot name (`link_tax_forms`), recording 1099s with a dry run first, and the Form 8949 CSV. Falls back to the three reads it composes on an older connector. Never a tax calculation; never sends without a yes
+
 ## 0.5.1 (2026-11-04)
 
 - setup: money in vs money out is stated as income − spending from the summary's `income` and `expenses`, never `net`; `net` is labelled as the change in cash after transfers and never called "more than came in"; any "N cards" count comes from the list it names (#24)

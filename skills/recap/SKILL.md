@@ -24,17 +24,23 @@ A recap turns transactions into a story — what happened with the money, what c
 - "this year", "2025", "year in review" → yearly
 - Any explicit date range works too
 
+**Completed calendar month fast-path:** If the period is a calendar month that has already ended (for example `"last month"`, `"October 2026"`, or `"2026-10"`), call the one-shot close FIRST:
+```json
+{ "monthly_close": true, "month": "YYYY-MM" }
+```
+This returns audited actuals (booked + adjusted bridge, top movers, unusual charges), statement tie-outs & missing prior months, duplicate/trial-trap/price-increase/fee/reimbursement checks, annual plan variance (`planned_spike` vs `over_est`, guardrails, year-end outlook), 60-day cash forecast + lumpy bills + insurance/Vested Interest dates, and idle checking cash in one deterministic call — replacing Steps 2 and 4 below (still fetch Step 3 year-ago comparison when useful, and apply Steps 5–6). For an in-progress month, week, quarter, year, or custom date range, use Steps 2–4 below.
+
 ### 2. Fetch the period summary with prior-period compare
 ```json
-{ "period": "<detected>", "compare": "prior_period", "include": ["ratios", "anomalies", "accounts"] }
+{ "period": "<detected>", "compare": "prior_period", "include": ["accounts"] }
 ```
-(Use `start`/`end` for explicit date ranges.) The `accounts` include returns balances and the cash forecast — both load-bearing later.
+(Use `start`/`end` for explicit date ranges.) Summary always returns `anomalies` and `sources_uses` (with `sources_uses.ratios.savings_rate`); don't ask for them in `include`, which accepts only stats, warnings, accounts, transfers, investments, financing, fi, targets, marks, performance, documents and csv, and rejects anything else. The `accounts` include returns balances and the cash forecast — both load-bearing later.
 
 ### 3. Fetch the year-ago summary, then decide if it's usable
 ```json
-{ "start": "<same_period_last_year>", "end": "<same_period_last_year_end>", "include": ["ratios"] }
+{ "start": "<same_period_last_year>", "end": "<same_period_last_year_end>" }
 ```
-If the response returns `allZeroTotals`, or income+expenses < ~$50, or `ratios.caution` flags low income — there's no year-ago data to compare against. Drop the year-ago section entirely. Don't fabricate a sentence around empty data.
+If the response returns `allZeroTotals`, or income+expenses < ~$50, or `sources_uses.ratios.savings_rate` is missing (no positive income to divide by) — there's no year-ago data to compare against. Drop the year-ago section entirely. Don't fabricate a sentence around empty data.
 
 ### 4. Fetch recurring bills + forecast
 ```json
@@ -54,7 +60,7 @@ Look for shapes that mean the headline is wrong:
 Lead with the answer. Tables for numbers, prose for context. Skip categories with trivial amounts.
 
 **Always cover:**
-- **Headline:** money in, money out, what's left. Dollars, not just percent. "What's left" is `income − expenses`, computed from the summary's own `income` and `expenses` — never `net`. `net` is the change in cash: it also counts transfers, investments and financing, so it can be far from income − spending. If you show it, label it as the change in cash after transfers, and never say "spent more than came in" about it.
+- **Headline:** money in, money out, what's left. Dollars, not just percent. "What's left" is the summary's `net`, which is `income − expenses`. Don't use `net_cash_flow` for it: that is money in minus money out across all accounts, so it also counts transfers, investments and financing and can be far from income − spending. If you show it, say what it is ("across all your accounts, after moves to savings and investments"), and never say "spent more than came in" about it.
 - **Counts match the list.** Any "N cards" / "N new subscriptions" in the text is the number of items you actually list or the rows in the response — count them, don't estimate.
 - **vs. prior period:** dollar AND percent change — but **suppress the percent** when `|vs_prior.pct| > ~1000%` or the prior period was tiny/partial. The math is meaningless. Describe qualitatively instead ("March had a one-off $50K deposit; April returned to baseline").
 - **vs. last year:** only if step 3 produced usable data. Otherwise skip silently.
@@ -66,7 +72,7 @@ Lead with the answer. Tables for numbers, prose for context. Skip categories wit
 - **Borrowing churn.** "Cash Advance" lives in the Financing group, which is excluded from the `expenses` headline. With 5+ cash-advance transactions in the period, sum gross advances + fees and surface as its own line. Otherwise the headline number hides the user's biggest drain.
 
 **Suppress:**
-- Percent ratios (savings_rate, food_pct, discretionary_pct, etc.) whenever `ratios.caution` is set. The numbers are wrong. Use underlying dollar amounts.
+- Percent ratios (savings_rate, food_pct, discretionary_pct, etc.) whenever income is tiny or `sources_uses.ratios.savings_rate` is missing. The numbers are wrong. Use underlying dollar amounts.
 - "Historical data still syncing" warnings when the recap period ended more than a week ago — the warning isn't time-bounded and is almost always stale for closed prior months.
 
 (Voice, runway framing, EWA-as-annual-cost, gambling pattern + NCPG referral, and predatory-product APR math all live in the system prompt — don't restate them here.)
